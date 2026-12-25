@@ -273,23 +273,6 @@ client.on("message_create", async (msg) => {
     }
   }
 
-  // 5. Cuaca (wttr.in)
-  if (msg.body.startsWith("!cuaca")) {
-    const city = msg.body.slice(6).trim();
-    if (!city) {
-      return await msg.reply("Silakan masukkan nama kota. Contoh: *!cuaca Jakarta*");
-    }
-    try {
-      const response = await axios.get(
-        `${config.weatherApiUrl.replace(/\/+$/, "")}/${encodeURIComponent(city)}?format=3`
-      );
-      await msg.reply(`*Informasi Cuaca:* \n\n${response.data.trim()}`);
-    } catch (error) {
-      console.error("Error cuaca:", error);
-      await msg.reply(`Gagal mengambil data cuaca untuk kota *${city}*.`);
-    }
-  }
-
   // 6. AI Chat (Pollinations Text AI)
   if (msg.body.startsWith("!ai ")) {
     const query = msg.body.slice(4).trim();
