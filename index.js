@@ -273,21 +273,6 @@ client.on("message_create", async (msg) => {
     }
   }
 
-  // 4. Jokes Lucu (Candaan API)
-  if (msg.body === "!joke" || msg.body === "!jokes") {
-    try {
-      const response = await axios.get(config.jokeApiUrl);
-      if (response.data && response.data.data) {
-        await msg.reply(response.data.data);
-      } else {
-        await msg.reply("Gagal mengambil jokes, coba lagi.");
-      }
-    } catch (error) {
-      console.error("Error joke:", error);
-      await msg.reply("Aduh, gagal mengambil jokes bapak-bapak.");
-    }
-  }
-
   // 5. Cuaca (wttr.in)
   if (msg.body.startsWith("!cuaca")) {
     const city = msg.body.slice(6).trim();
