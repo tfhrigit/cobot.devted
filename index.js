@@ -144,12 +144,6 @@ function formatMenu(plugins) {
   return `*Menu Perintah Bot*\n\n${lines.join("\n")}`;
 }
 
-async function createTextStickerImage(text) {
-  const url = `${config.bratApiUrl}?text=${encodeURIComponent(text)}`;
-  const response = await axios.get(url, { responseType: "arraybuffer" });
-  return Buffer.from(response.data).toString("base64");
-}
-
 function getChromiumPath() {
   const candidates = [
     "/data/data/com.termux/files/usr/bin/chromium-browser",
@@ -177,9 +171,6 @@ function getFfmpegPath() {
 loadEnv();
 const config = buildConfig();
 const SERVER_PORT = config.port;
-
-const stickerAuthor = config.stickerAuthor;
-const stickerNameBratBot = config.stickerNameBrat;
 
 const app = express();
 const server = http.createServer(app);
@@ -279,33 +270,6 @@ client.on("message_create", async (msg) => {
       await plugin.run({ client, msg, config, MessageMedia });
     } catch (error) {
       console.error(`Error saat menjalankan plugin "${plugin.name}":`, error);
-    }
-  }
-
-  if (
-    msg.body.startsWith("!tts") ||
-    msg.body.startsWith("!ttp") ||
-    msg.body.startsWith("!brat")
-  ) {
-    const prefixMatch = msg.body.match(/^!(tts|ttp|brat)/i);
-    if (!prefixMatch) return;
-
-    const text = msg.body.slice(prefixMatch[0].length).trim();
-    if (!text) {
-      return await msg.reply("Silakan masukkan teksnya! Contoh: *!brat Halo semuanya*");
-    }
-
-    try {
-      const base64Data = await createTextStickerImage(text);
-      const media = new MessageMedia("image/png", base64Data, "sticker.png");
-      await client.sendMessage(msg.from, media, {
-        sendMediaAsSticker: true,
-        stickerName: stickerNameBratBot,
-        stickerAuthor: stickerAuthor,
-      });
-    } catch (error) {
-      console.error("Error saat membuat teks ke stiker:", error);
-      await msg.reply("Yah, gagal bikin stiker teksnya :( Coba lagi nanti ya (Mungkin server apinya lagi sibuk).");
     }
   }
 
