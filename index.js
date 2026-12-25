@@ -273,28 +273,6 @@ client.on("message_create", async (msg) => {
     }
   }
 
-  // 2. Sticker to Image
-  if (msg.body === "!toimg") {
-    try {
-      if (msg.hasQuotedMsg) {
-        const quotedMsg = await msg.getQuotedMessage();
-        if (quotedMsg.hasMedia && quotedMsg.type === "sticker") {
-          const media = await quotedMsg.downloadMedia();
-          await client.sendMessage(msg.from, media, {
-            caption: "Ini gambar dari stiker di atas!",
-          });
-        } else {
-          await msg.reply("Silakan balas stiker yang ingin diubah menjadi gambar.");
-        }
-      } else {
-        await msg.reply("Balas stiker dengan perintah *!toimg* untuk menjadikannya gambar.");
-      }
-    } catch (error) {
-      console.error("Error toimg:", error);
-      await msg.reply("Gagal mengubah stiker ke gambar.");
-    }
-  }
-
   // 4. Jokes Lucu (Candaan API)
   if (msg.body === "!joke" || msg.body === "!jokes") {
     try {
