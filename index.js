@@ -179,7 +179,6 @@ const config = buildConfig();
 const SERVER_PORT = config.port;
 
 const stickerAuthor = config.stickerAuthor;
-const stickerName = config.stickerName;
 const stickerNameBratBot = config.stickerNameBrat;
 
 const app = express();
@@ -280,37 +279,6 @@ client.on("message_create", async (msg) => {
       await plugin.run({ client, msg, config, MessageMedia });
     } catch (error) {
       console.error(`Error saat menjalankan plugin "${plugin.name}":`, error);
-    }
-  }
-
-  // --- EXISTING FEATURES ---
-  if (msg.body === "!sticker" || msg.body === "!s") {
-    try {
-      if (msg.hasMedia) {
-        const media = await msg.downloadMedia();
-        await client.sendMessage(msg.from, media, {
-          sendMediaAsSticker: true,
-          stickerName: stickerName,
-          stickerAuthor: stickerAuthor,
-        });
-      } else if (msg.hasQuotedMsg) {
-        const quotedMsg = await msg.getQuotedMessage();
-        if (quotedMsg.hasMedia) {
-          const media = await quotedMsg.downloadMedia();
-          await client.sendMessage(msg.from, media, {
-            sendMediaAsSticker: true,
-            stickerName: stickerName,
-            stickerAuthor: stickerAuthor,
-          });
-        } else {
-          await msg.reply("Ealah, pesan yang kamu bales ngga ada gambar/videonya tuh.");
-        }
-      } else {
-        await msg.reply("Kirim gambar/video terus kasih caption *!sticker*, atau balas aja medianya pake *!sticker* ya.");
-      }
-    } catch (error) {
-      console.error("Error saat membuat stiker:", error);
-      await msg.reply("Yah, ada error waktu bikin stikernya :( Coba lagi ya!");
     }
   }
 
