@@ -4,7 +4,6 @@ const { Server } = require("socket.io");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const axios = require("axios");
 const { execSync } = require("child_process");
 
 const VALID_MATCH_MODES = new Set(["exact", "prefix", "prefix_space"]);
@@ -273,22 +272,6 @@ client.on("message_create", async (msg) => {
     }
   }
 
-  // 6. AI Chat (Pollinations Text AI)
-  if (msg.body.startsWith("!ai ")) {
-    const query = msg.body.slice(4).trim();
-    if (!query) {
-      return await msg.reply("Silakan masukkan pertanyaan kamu. Contoh: *!ai cara membuat kopi*");
-    }
-    try {
-      const response = await axios.get(
-        `${config.aiApiUrl.replace(/\/+$/, "")}/${encodeURIComponent(query)}?system=${encodeURIComponent(config.aiSystemPrompt)}`
-      );
-      await msg.reply(response.data);
-    } catch (error) {
-      console.error("Error AI:", error);
-      await msg.reply("Aduh, asisten AI sedang sibuk. Coba lagi nanti ya!");
-    }
-  }
 });
 
 if (require.main === module) {
