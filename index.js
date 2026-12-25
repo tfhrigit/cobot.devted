@@ -273,15 +273,6 @@ client.on("message_create", async (msg) => {
     }
   }
 
-  // --- NEW FEATURES ---
-
-  // 1. Ping Latency
-  if (msg.body === "!ping") {
-    const timestamp = msg.timestamp * 1000;
-    const latency = Date.now() - timestamp;
-    await msg.reply(`🏓 *Pong!*\nRespon: *${latency} ms*`);
-  }
-
   // 2. Sticker to Image
   if (msg.body === "!toimg") {
     try {
