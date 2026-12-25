@@ -2,12 +2,150 @@ const { Client, LocalAuth, MessageMedia } = require("whatsapp-web.js");
 const express = require("express");
 const { Server } = require("socket.io");
 const http = require("http");
+const fs = require("fs");
+const path = require("path");
 const axios = require("axios");
-
 const { execSync } = require("child_process");
 
+const VALID_MATCH_MODES = new Set(["exact", "prefix", "prefix_space"]);
+const PLUGINS_DIR = path.join(__dirname, "plugins");
+const ENV_PATH = path.join(__dirname, ".env");
+
+function loadEnv(envPath = ENV_PATH) {
+  if (!fs.existsSync(envPath)) return;
+
+  try {
+    const content = fs.readFileSync(envPath, "utf8");
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+
+      const eqIndex = line.indexOf("=");
+      if (eqIndex === -1) continue;
+
+      const key = line.slice(0, eqIndex).trim();
+      if (!key || Object.prototype.hasOwnProperty.call(process.env, key)) continue;
+
+      let value = line.slice(eqIndex + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+
+      process.env[key] = value;
+    }
+  } catch (error) {
+    console.error("Gagal membaca file .env:", error.message);
+  }
+}
+
+function buildConfig(env = process.env) {
+  return {
+    port: Number(env.PORT) || 3000,
+    stickerName: env.STICKER_NAME || "tedi dev",
+    stickerAuthor: env.STICKER_AUTHOR || "tedi dev",
+    stickerNameBrat: env.STICKER_NAME_BRAT || "tedi dev",
+    waWebVersionUrl:
+      env.WA_WEB_VERSION_URL ||
+      "https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html",
+    bratApiUrl: env.BRAT_API_URL || "https://aqul-brat.hf.space/api/brat",
+    jokeApiUrl: env.JOKE_API_URL || "https://candaan-api.vercel.app/api/text/random",
+    weatherApiUrl: env.WEATHER_API_URL || "https://wttr.in",
+    aiApiUrl: env.AI_API_URL || "https://text.pollinations.ai",
+    aiSystemPrompt:
+      env.AI_SYSTEM_PROMPT ||
+      "Kamu adalah asisten WhatsApp ramah bernama tedidev1-bot. Gunakan bahasa Indonesia yang santai dan akrab.",
+  };
+}
+
+function loadPlugins(pluginsDir = PLUGINS_DIR) {
+  if (!fs.existsSync(pluginsDir)) {
+    console.warn(`Folder plugin tidak ditemukan: ${pluginsDir}`);
+    return [];
+  }
+
+  let files;
+  try {
+    files = fs
+      .readdirSync(pluginsDir)
+      .filter((file) => file.endsWith(".js") && !file.startsWith("_"))
+      .sort();
+  } catch (error) {
+    console.error("Gagal membaca folder plugins:", error.message);
+    return [];
+  }
+
+  const loaded = [];
+  for (const file of files) {
+    const fullPath = path.join(pluginsDir, file);
+    try {
+      const plugin = require(fullPath);
+
+      if (
+        !plugin ||
+        typeof plugin.name !== "string" ||
+        !plugin.name.trim() ||
+        !Array.isArray(plugin.commands) ||
+        plugin.commands.length === 0 ||
+        !plugin.commands.every((cmd) => typeof cmd === "string" && cmd.trim()) ||
+        typeof plugin.description !== "string" ||
+        !plugin.description.trim() ||
+        typeof plugin.run !== "function"
+      ) {
+        console.warn(`Plugin "${file}" dilewati: ekspor tidak sesuai kontrak.`);
+        continue;
+      }
+
+      const matchMode = plugin.match || "exact";
+      if (!VALID_MATCH_MODES.has(matchMode)) {
+        console.warn(
+          `Plugin "${file}" dilewati: mode match "${matchMode}" tidak valid.`
+        );
+        continue;
+      }
+
+      loaded.push({
+        name: plugin.name.trim(),
+        commands: plugin.commands.map((cmd) => cmd.trim()),
+        description: plugin.description.trim(),
+        match: matchMode,
+        run: plugin.run,
+      });
+      console.log(`Plugin dimuat: ${plugin.name} (${file})`);
+    } catch (error) {
+      console.error(`Gagal memuat plugin "${file}":`, error.message);
+    }
+  }
+
+  return loaded;
+}
+
+function matchesPlugin(body, plugin) {
+  if (typeof body !== "string") return false;
+  if (plugin.match === "prefix") {
+    return plugin.commands.some((cmd) => body.startsWith(cmd));
+  }
+  if (plugin.match === "prefix_space") {
+    return plugin.commands.some((cmd) => body.startsWith(`${cmd} `));
+  }
+  return plugin.commands.some((cmd) => body === cmd);
+}
+
+function formatMenu(plugins) {
+  if (!plugins.length) {
+    return "*Menu Perintah Bot*\n\nBelum ada plugin yang aktif saat ini.";
+  }
+
+  const lines = plugins.map(
+    (plugin) => `• *${plugin.commands.join(" / ")}* — ${plugin.description}`
+  );
+  return `*Menu Perintah Bot*\n\n${lines.join("\n")}`;
+}
+
 async function createTextStickerImage(text) {
-  const url = `https://aqul-brat.hf.space/api/brat?text=${encodeURIComponent(text)}`;
+  const url = `${config.bratApiUrl}?text=${encodeURIComponent(text)}`;
   const response = await axios.get(url, { responseType: "arraybuffer" });
   return Buffer.from(response.data).toString("base64");
 }
@@ -36,14 +174,17 @@ function getFfmpegPath() {
   }
 }
 
+loadEnv();
+const config = buildConfig();
+const SERVER_PORT = config.port;
+
+const stickerAuthor = config.stickerAuthor;
+const stickerName = config.stickerName;
+const stickerNameBratBot = config.stickerNameBrat;
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
-const SERVER_PORT = 3000;
-
-const stickerAuthor = "tedi dev";
-const stickerName = "tedi dev";
-const stickerNameBratBot = "tedi dev";
 
 app.use(express.static("public"));
 
@@ -76,8 +217,6 @@ const puppeteerConfig = {
   ],
 };
 
-
-
 if (chromiumPath) {
   puppeteerConfig.executablePath = chromiumPath;
 }
@@ -88,9 +227,11 @@ const client = new Client({
   puppeteer: puppeteerConfig,
   webVersionCache: {
     type: "remote",
-    remotePath: "https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html",
+    remotePath: config.waWebVersionUrl,
   },
 });
+
+const plugins = loadPlugins();
 
 io.on("connection", (socket) => {
   socket.emit("message", "Lagi nyiapin bot tedidevv1 nih...");
@@ -124,6 +265,24 @@ client.on("ready", () => {
 });
 
 client.on("message_create", async (msg) => {
+  if (msg.body === "!menu") {
+    try {
+      await msg.reply(formatMenu(plugins));
+    } catch (error) {
+      console.error("Error saat menampilkan menu:", error);
+    }
+    return;
+  }
+
+  for (const plugin of plugins) {
+    if (!matchesPlugin(msg.body, plugin)) continue;
+    try {
+      await plugin.run({ client, msg, config, MessageMedia });
+    } catch (error) {
+      console.error(`Error saat menjalankan plugin "${plugin.name}":`, error);
+    }
+  }
+
   // --- EXISTING FEATURES ---
   if (msg.body === "!sticker" || msg.body === "!s") {
     try {
@@ -216,7 +375,7 @@ client.on("message_create", async (msg) => {
   // 4. Jokes Lucu (Candaan API)
   if (msg.body === "!joke" || msg.body === "!jokes") {
     try {
-      const response = await axios.get("https://candaan-api.vercel.app/api/text/random");
+      const response = await axios.get(config.jokeApiUrl);
       if (response.data && response.data.data) {
         await msg.reply(response.data.data);
       } else {
@@ -235,7 +394,9 @@ client.on("message_create", async (msg) => {
       return await msg.reply("Silakan masukkan nama kota. Contoh: *!cuaca Jakarta*");
     }
     try {
-      const response = await axios.get(`https://wttr.in/${encodeURIComponent(city)}?format=3`);
+      const response = await axios.get(
+        `${config.weatherApiUrl.replace(/\/+$/, "")}/${encodeURIComponent(city)}?format=3`
+      );
       await msg.reply(`*Informasi Cuaca:* \n\n${response.data.trim()}`);
     } catch (error) {
       console.error("Error cuaca:", error);
@@ -250,19 +411,29 @@ client.on("message_create", async (msg) => {
       return await msg.reply("Silakan masukkan pertanyaan kamu. Contoh: *!ai cara membuat kopi*");
     }
     try {
-      const response = await axios.get(`https://text.pollinations.ai/${encodeURIComponent(query)}?system=Kamu+adalah+asisten+WhatsApp+ramah+bernama+tedidev1-bot.+Gunakan+bahasa+Indonesia+yang+santai+dan+akrab.`);
+      const response = await axios.get(
+        `${config.aiApiUrl.replace(/\/+$/, "")}/${encodeURIComponent(query)}?system=${encodeURIComponent(config.aiSystemPrompt)}`
+      );
       await msg.reply(response.data);
     } catch (error) {
       console.error("Error AI:", error);
       await msg.reply("Aduh, asisten AI sedang sibuk. Coba lagi nanti ya!");
     }
   }
-
-
 });
 
-client.initialize();
+if (require.main === module) {
+  client.initialize();
 
-server.listen(SERVER_PORT, () => {
-  console.log(`Server tedidev1 berjalan pada http://localhost:${SERVER_PORT}`);
-});
+  server.listen(SERVER_PORT, () => {
+    console.log(`Server tedidev1 berjalan pada http://localhost:${SERVER_PORT}`);
+  });
+}
+
+module.exports = {
+  loadEnv,
+  buildConfig,
+  loadPlugins,
+  matchesPlugin,
+  formatMenu,
+};
