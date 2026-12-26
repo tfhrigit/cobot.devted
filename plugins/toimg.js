@@ -10,6 +10,7 @@ module.exports = {
         if (quotedMsg.hasMedia && quotedMsg.type === "sticker") {
           const media = await quotedMsg.downloadMedia();
           await client.sendMessage(msg.from, media, {
+            asImage: true,
             caption: "Ini gambar dari stiker di atas!",
           });
         } else {
