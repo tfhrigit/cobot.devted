@@ -1,6 +1,6 @@
 # Panduan Membuat Plugin
 
-Bot ini memuat plugin secara otomatis dari folder `plugins/`. Anda tidak perlu mengedit `index.js` untuk menambah, menonaktifkan sementara, atau menghapus fitur.
+Bot ini menggunakan **Baileys** (tanpa Chromium) dan memuat plugin secara otomatis dari folder `plugins/`. Anda tidak perlu mengedit `index.js` untuk menambah, menonaktifkan sementara, atau menghapus fitur.
 
 ## Cara Kerja Pemuat Plugin
 
@@ -33,13 +33,22 @@ Setiap file plugin wajib mengekspor objek dengan properti berikut:
 Fungsi `run` menerima satu objek konteks:
 
 ```js
-async run({ client, msg, config, MessageMedia })
+async run({ client, msg, config, MessageMedia, sock })
 ```
 
-- `client`: instance `Client` dari `whatsapp-web.js`.
-- `msg`: objek pesan masuk dari event `message_create`.
+- `client`: adapter pengiriman pesan (kompatibel dengan plugin lama). Mendukung:
+  - `client.sendMessage(to, "teks")`
+  - `client.sendMessage(to, media, { sendMediaAsSticker: true, stickerName, stickerAuthor })` *(konversi otomatis memakai `ffmpeg` / `ffmpeg-static` + metadata EXIF lewat `node-webpmux`)*
+  - `client.sendMessage(to, media, { asImage: true, caption })` *(untuk mengubah stiker WebP kembali ke PNG)*
+- `msg`: adapter pesan masuk Baileys yang menyediakan:
+  - `msg.from`, `msg.body`, `msg.timestamp`, `msg.type`, `msg.mimetype`
+  - `msg.hasMedia`, `msg.downloadMedia()`
+  - `msg.hasQuotedMsg`, `msg.getQuotedMessage()`
+  - `msg.reply("teks")`
+  - `msg.raw` *(objek pesan asli Baileys jika dibutuhkan fitur lanjutan)*
 - `config`: objek konfigurasi hasil pembacaan `.env` dan nilai default di `index.js`.
-- `MessageMedia`: class `MessageMedia` dari `whatsapp-web.js`.
+- `MessageMedia`: class pembantu media (`new MessageMedia(mimetype, base64Data, filename)`).
+- `sock`: instance socket asli Baileys (untuk kebutuhan lanjutan seperti reaksi, polling, atau moderasi grup).
 
 ## Contoh Menambah Plugin Baru
 
@@ -60,25 +69,32 @@ module.exports = {
 2. Restart bot (`npm start` atau `node index.js`).
 3. Plugin langsung aktif dan otomatis muncul di `!menu`.
 
-## Konfigurasi `.env` dan API Key
+## Login, Konfigurasi `.env`, dan Pterodactyl
 
-Salin `.env.example` menjadi `.env` jika ingin mengubah port, metadata stiker, atau endpoint API:
+Salin `.env.example` menjadi `.env`:
 
 ```bash
 cp .env.example .env
 ```
 
-Jika plugin baru membutuhkan API key rahasia:
+Pengaturan penting:
 
-1. Simpan key di `.env` (file ini sudah masuk `.gitignore`):
-   ```env
-   CONTOH_API_KEY=rahasia_anda
-   ```
-2. Tambahkan placeholder kosong di `.env.example`:
-   ```env
-   CONTOH_API_KEY=
-   ```
-3. Baca melalui `process.env.CONTOH_API_KEY` atau tambahkan ke fungsi `buildConfig()` di `index.js` agar tersedia lewat `config`.
+| Variabel | Default | Keterangan |
+| --- | --- | --- |
+| `LOGIN_METHOD` | `pairing` | Pilih `pairing` (kode 8 digit di terminal) atau `qr` (QR Code di terminal). |
+| `PHONE_NUMBER` | *(kosong)* | Nomor WA untuk mode `pairing` (contoh: `6281234567890`). Jika kosong, bot akan menanyakan di terminal. |
+| `AUTH_DIR` | `auth_info` | Folder sesi login WhatsApp (otomatis masuk `.gitignore`). |
+| `SERVER_PORT` / `PORT` | `3000` | Port dashboard status. Di Pterodactyl, `SERVER_PORT` dipakai otomatis lebih dulu. |
+| `STICKER_NAME` | `tedi dev` | Nama pack stiker. |
+| `STICKER_AUTHOR` | `tedi dev` | Nama pembuat stiker. |
+| `STICKER_NAME_BRAT` | `tedi dev` | Nama pack khusus stiker `!brat`/`!tts`/`!ttp`. |
+
+Catatan menjalankan di **Pterodactyl (egg Node.js)**:
+
+- Dashboard web hanya menampilkan **status koneksi dan daftar perintah** (tidak menampilkan QR Code, kode pairing, maupun nomor telepon).
+- Semua proses login dilakukan lewat **console/terminal Pterodactyl**.
+- Bot akan **auto-reconnect** jika koneksi terputus sementara, dan berhenti otomatis jika sesi benar-benar di-*logout* dari HP (hapus folder `auth_info/` untuk login ulang).
+- Untuk stiker & `!toimg`, bot memakai `ffmpeg` sistem jika tersedia, atau otomatis memakai `ffmpeg-static` yang terpasang lewat `npm install`.
 
 ## Daftar Plugin Bawaan
 
