@@ -6,7 +6,6 @@
     <title>tedidevv1 WhatsApp Bot</title>
     <link rel="stylesheet" href="style.css">
     <script src="/socket.io/socket.io.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
 </head>
 <body>
     <div class="bg-gradient"></div>
@@ -14,48 +13,37 @@
     <div class="glass-container">
         <div class="header">
             <h1>tedidev1<span>BOT</span></h1>
-            <p>Sticker Generator</p>
+            <p>Status Server</p>
         </div>
 
         <div class="status-box" id="status-box">
             <div class="spinner" id="loading-spinner"></div>
             <p class="message-text" id="message">Lagi nyiapin bot, sek ya...</p>
         </div>
-        
-        <div class="qr-container" id="qr-container">
-            <canvas id="qrcode"></canvas>
-            <p class="instruction">Buka WhatsApp > Perangkat Tertaut > Tautkan Perangkat</p>
-        </div>
-        
+
         <div class="ready-container" id="ready-container">
             <div class="success-icon">✓</div>
             <h2>Bot Aktif!</h2>
-            <p>Bot <code>tedidev1</code> siap tempur! Berikut daftar perintahnya:</p>
-            
+            <p>Bot <code>tedidev1</code> tersambung dan siap menerima perintah.</p>
+
             <div class="commands-list">
                 <div class="command-category">
-                    <h3>🎨 Media & Stiker</h3>
+                    <h3>Media &amp; Stiker</h3>
                     <ul>
                         <li><code>!sticker</code> / <code>!s</code> - Buat stiker dari gambar/video</li>
                         <li><code>!brat</code> / <code>!tts</code> / <code>!ttp</code> - Buat stiker teks style brat</li>
                         <li><code>!toimg</code> - Balas stiker untuk diubah ke gambar</li>
                     </ul>
                 </div>
-                
+
                 <div class="command-category">
-                    <h3>🤖 AI & Gambar</h3>
+                    <h3>AI &amp; Utilitas</h3>
                     <ul>
                         <li><code>!ai [tanya]</code> - Tanya jawab AI pintar</li>
-                        <li><code>!draw [prompt]</code> - Buat gambar AI dari deskripsi</li>
-                    </ul>
-                </div>
-                
-                <div class="command-category">
-                    <h3>⚙️ Utilitas</h3>
-                    <ul>
                         <li><code>!cuaca [kota]</code> - Cek informasi cuaca kota</li>
-                        <li><code>!joke</code> - Ambil lelucon acak secara acak</li>
+                        <li><code>!joke</code> / <code>!jokes</code> - Ambil lelucon acak</li>
                         <li><code>!ping</code> - Cek kecepatan respon bot</li>
+                        <li><code>!menu</code> - Lihat daftar plugin yang aktif</li>
                     </ul>
                 </div>
             </div>
@@ -64,37 +52,26 @@
 
     <script>
         const socket = io();
-        const qrContainer = document.getElementById('qr-container');
         const readyContainer = document.getElementById('ready-container');
         const statusMessage = document.getElementById('message');
         const statusBox = document.getElementById('status-box');
 
-        socket.on('message', function(msg) {
-            statusMessage.textContent = msg;
-        });
+        socket.on('status', function(payload) {
+            const state = (payload && payload.state) || 'connecting';
+            const message = (payload && payload.message) || 'Menghubungkan...';
 
-        socket.on('qr', function(qr) {
-            qrContainer.style.display = 'flex';
-            readyContainer.style.display = 'none';
-            statusBox.className = 'status-box warning';
-            
-            QRCode.toCanvas(document.getElementById('qrcode'), qr, {
-                width: 320,
-                margin: 2,
-                color: {
-                    dark: '#0f172a',
-                    light: '#ffffff'
-                }
-            }, function (error) {
-                if (error) console.error(error)
-            });
-        });
+            statusMessage.textContent = message;
 
-        socket.on('ready', function(msg) {
-            qrContainer.style.display = 'none';
-            readyContainer.style.display = 'flex';
-            statusBox.className = 'status-box active';
-            statusMessage.textContent = msg || 'Server Online. WhatsApp Sukses Tersambung!';
+            if (state === 'connected') {
+                readyContainer.style.display = 'flex';
+                statusBox.className = 'status-box active';
+            } else if (state === 'waiting_auth' || state === 'connecting') {
+                readyContainer.style.display = 'none';
+                statusBox.className = 'status-box warning';
+            } else {
+                readyContainer.style.display = 'none';
+                statusBox.className = 'status-box';
+            }
         });
     </script>
 </body>
