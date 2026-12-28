@@ -84,10 +84,21 @@ Pengaturan penting:
 | `LOGIN_METHOD` | `pairing` | Pilih `pairing` (kode 8 digit di terminal) atau `qr` (QR Code di terminal). |
 | `PHONE_NUMBER` | *(kosong)* | Nomor WA untuk mode `pairing` (contoh: `6281234567890`). Jika kosong, bot akan menanyakan di terminal. |
 | `AUTH_DIR` | `auth_info` | Folder sesi login WhatsApp (otomatis masuk `.gitignore`). |
+| `OWNER_NUMBER` | *(kosong)* | Nomor owner yang selalu diizinkan dan bisa mengatur whitelist (contoh: `6281234567890`). |
+| `WHITELIST_FILE` | `whitelist.json` | File JSON daftar nomor whitelist (otomatis masuk `.gitignore`). |
 | `SERVER_PORT` / `PORT` | `3000` | Port dashboard status. Di Pterodactyl, `SERVER_PORT` dipakai otomatis lebih dulu. |
 | `STICKER_NAME` | `tedi dev` | Nama pack stiker. |
 | `STICKER_AUTHOR` | `tedi dev` | Nama pembuat stiker. |
 | `STICKER_NAME_BRAT` | `tedi dev` | Nama pack khusus stiker `!brat`/`!tts`/`!ttp`. |
+
+### Whitelist & Kontrol Akses
+
+- Pengecekan whitelist dijalankan di inti [index.js](index.js) **sebelum** `!menu` maupun semua plugin (termasuk mendukung ID pengirim format `@lid` di Baileys, baik di chat pribadi maupun grup).
+- Nomor di luar whitelist dan bukan owner akan diabaikan tanpa balasan.
+- Perintah khusus **Owner**:
+  - `!addwl 628xxx` — tambah nomor ke whitelist
+  - `!delwl 628xxx` — hapus nomor dari whitelist
+  - `!listwl` — tampilkan owner dan isi whitelist
 
 Catatan menjalankan di **Pterodactyl (egg Node.js)**:
 

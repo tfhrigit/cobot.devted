@@ -68,15 +68,32 @@ function loadEnv(envPath = ENV_PATH) {
   }
 }
 
+function normalizePhone(input) {
+  if (!input) return "";
+  const raw = String(input).trim();
+  const withoutDomain = raw.includes("@") ? raw.split("@")[0] : raw;
+  const withoutDevice = withoutDomain.includes(":")
+    ? withoutDomain.split(":")[0]
+    : withoutDomain;
+  return withoutDevice.replace(/[^0-9]/g, "");
+}
+
 function buildConfig(env = process.env) {
   const rawLogin = (env.LOGIN_METHOD || "pairing").trim().toLowerCase();
   const loginMethod = rawLogin === "qr" ? "qr" : "pairing";
+  const ownerNumbers = String(env.OWNER_NUMBER || "")
+    .split(",")
+    .map((n) => normalizePhone(n))
+    .filter(Boolean);
 
   return {
     port: Number(env.SERVER_PORT || env.PORT) || 3000,
     loginMethod,
-    phoneNumber: (env.PHONE_NUMBER || "").replace(/[^0-9]/g, ""),
+    phoneNumber: normalizePhone(env.PHONE_NUMBER || ""),
     authDir: path.resolve(env.AUTH_DIR || "auth_info"),
+    ownerNumbers: [...new Set(ownerNumbers)],
+    ownerNumber: ownerNumbers[0] || "",
+    whitelistFile: path.resolve(env.WHITELIST_FILE || "whitelist.json"),
     stickerName: env.STICKER_NAME || "tedi dev",
     stickerAuthor: env.STICKER_AUTHOR || "tedi dev",
     stickerNameBrat: env.STICKER_NAME_BRAT || "tedi dev",
@@ -508,6 +525,256 @@ function askPhoneNumber() {
   });
 }
 
+const GROUP_CACHE_TTL_MS = 5 * 60 * 1000;
+const lidToPnCache = new Map();
+const groupMetadataCache = new Map();
+
+function stripJidDevice(jid) {
+  if (!jid || typeof jid !== "string") return "";
+  const [userPart, domain] = jid.trim().split("@");
+  if (!domain) return userPart.split(":")[0];
+  return `${userPart.split(":")[0]}@${domain}`;
+}
+
+function isLidJid(jid) {
+  return typeof jid === "string" && jid.endsWith("@lid");
+}
+
+function isPhoneJid(jid) {
+  return (
+    typeof jid === "string" &&
+    (jid.endsWith("@s.whatsapp.net") || jid.endsWith("@c.us"))
+  );
+}
+
+function cacheLidMapping(lidJid, pnJidOrNumber) {
+  const cleanLid = stripJidDevice(lidJid);
+  const pn = normalizePhone(pnJidOrNumber);
+  if (cleanLid && isLidJid(cleanLid) && pn) {
+    lidToPnCache.set(cleanLid, pn);
+    lidToPnCache.set(cleanLid.split("@")[0], pn);
+  }
+}
+
+function loadWhitelist(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return new Set();
+
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      console.warn(`Format whitelist "${path.basename(filePath)}" bukan array, memulai kosong.`);
+      return new Set();
+    }
+    return new Set(parsed.map((item) => normalizePhone(item)).filter(Boolean));
+  } catch (error) {
+    console.warn(`Gagal membaca whitelist "${path.basename(filePath)}":`, error.message);
+    return new Set();
+  }
+}
+
+function saveWhitelist(filePath, whitelistSet) {
+  const sorted = [...whitelistSet].filter(Boolean).sort();
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(sorted, null, 2) + "\n", "utf8");
+}
+
+function ingestContacts(contacts) {
+  if (!Array.isArray(contacts)) return;
+  for (const contact of contacts) {
+    if (!contact) continue;
+    if (contact.lid && (contact.phoneNumber || isPhoneJid(contact.id))) {
+      cacheLidMapping(contact.lid, contact.phoneNumber || contact.id);
+    }
+    if (isLidJid(contact.id) && contact.phoneNumber) {
+      cacheLidMapping(contact.id, contact.phoneNumber);
+    }
+  }
+}
+
+async function getGroupMetadataCached(sock, groupJid) {
+  const cached = groupMetadataCache.get(groupJid);
+  if (cached && Date.now() - cached.fetchedAt < GROUP_CACHE_TTL_MS) {
+    return cached.metadata;
+  }
+  const metadata = await sock.groupMetadata(groupJid);
+  groupMetadataCache.set(groupJid, { metadata, fetchedAt: Date.now() });
+  if (Array.isArray(metadata?.participants)) {
+    for (const p of metadata.participants) {
+      if (p.lid && (p.phoneNumber || isPhoneJid(p.id))) {
+        cacheLidMapping(p.lid, p.phoneNumber || p.id);
+      } else if (isLidJid(p.id) && (p.phoneNumber || isPhoneJid(p.jid))) {
+        cacheLidMapping(p.id, p.phoneNumber || p.jid);
+      }
+    }
+  }
+  return metadata;
+}
+
+async function resolveSenderInfo(rawMsg, sock) {
+  const key = rawMsg?.key || {};
+  const remoteJid = key.remoteJid || "";
+  const isGroup = remoteJid.endsWith("@g.us");
+  const isFromMe = Boolean(key.fromMe);
+
+  const candidates = isFromMe
+    ? [sock?.user?.id, sock?.user?.lid]
+    : isGroup
+    ? [key.participant, key.participantAlt]
+    : [remoteJid, key.remoteJidAlt];
+
+  let senderNumber = "";
+  let senderLid = "";
+  let senderLidJid = "";
+
+  for (const rawJid of candidates) {
+    const clean = stripJidDevice(rawJid);
+    if (!clean) continue;
+    if (!senderNumber && isPhoneJid(clean)) {
+      senderNumber = normalizePhone(clean);
+    } else if (!senderLidJid && isLidJid(clean)) {
+      senderLidJid = clean;
+      senderLid = clean.split("@")[0];
+    }
+  }
+
+  // Record mapping when both PN and LID appear on the same message key
+  if (senderLidJid && senderNumber) {
+    cacheLidMapping(senderLidJid, senderNumber);
+  }
+
+  // If we only received a LID, attempt to resolve it to a phone number
+  if (!senderNumber && senderLidJid) {
+    if (lidToPnCache.has(senderLidJid)) {
+      senderNumber = lidToPnCache.get(senderLidJid);
+    } else if (lidToPnCache.has(senderLid)) {
+      senderNumber = lidToPnCache.get(senderLid);
+    }
+
+    // Match against the bot's own user LID if known
+    if (!senderNumber && sock?.user?.lid && sock?.user?.id) {
+      if (stripJidDevice(sock.user.lid) === senderLidJid) {
+        senderNumber = normalizePhone(sock.user.id);
+        cacheLidMapping(senderLidJid, senderNumber);
+      }
+    }
+
+    // Baileys v7 built-in LID -> PN repository mapping
+    if (!senderNumber && sock?.signalRepository?.lidMapping?.getPNForLID) {
+      try {
+        const mappedPn = await sock.signalRepository.lidMapping.getPNForLID(senderLidJid);
+        const normalized = normalizePhone(mappedPn);
+        if (normalized) {
+          senderNumber = normalized;
+          cacheLidMapping(senderLidJid, normalized);
+        }
+      } catch {}
+    }
+
+    // Fallback: inspect group metadata participants for matching LID
+    if (!senderNumber && isGroup && typeof sock?.groupMetadata === "function") {
+      try {
+        const metadata = await getGroupMetadataCached(sock, remoteJid);
+        if (Array.isArray(metadata?.participants)) {
+          for (const p of metadata.participants) {
+            const pId = stripJidDevice(p.id);
+            const pLid = stripJidDevice(p.lid);
+            if (pId === senderLidJid || pLid === senderLidJid) {
+              const candidatePn = p.phoneNumber || (isPhoneJid(p.jid) ? p.jid : isPhoneJid(pId) ? pId : "");
+              const normalized = normalizePhone(candidatePn);
+              if (normalized) {
+                senderNumber = normalized;
+                cacheLidMapping(senderLidJid, normalized);
+                break;
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+
+  return {
+    senderNumber,
+    senderLid,
+    senderLidJid,
+    senderJid: senderNumber ? `${senderNumber}@s.whatsapp.net` : senderLidJid || remoteJid,
+    isGroup,
+    isFromMe,
+  };
+}
+
+function isOwnerSender(senderInfo, appConfig) {
+  if (!senderInfo?.senderNumber || !Array.isArray(appConfig?.ownerNumbers)) {
+    return false;
+  }
+  return appConfig.ownerNumbers.includes(senderInfo.senderNumber);
+}
+
+function isWhitelistedSender(senderInfo, whitelistSet, appConfig) {
+  if (isOwnerSender(senderInfo, appConfig)) return true;
+  if (senderInfo?.senderNumber && whitelistSet.has(senderInfo.senderNumber)) {
+    return true;
+  }
+  if (senderInfo?.senderLid && whitelistSet.has(senderInfo.senderLid)) {
+    return true;
+  }
+  return false;
+}
+
+async function handleWhitelistCommand(msg, whitelistSet, appConfig) {
+  const body = msg.body.trim();
+
+  if (body === "!listwl") {
+    const owners = appConfig.ownerNumbers.length
+      ? appConfig.ownerNumbers.map((n) => `• ${n} (Owner)`).join("\n")
+      : "• *(OWNER_NUMBER belum diatur)*";
+    const items = [...whitelistSet].sort();
+    const wlText = items.length
+      ? items.map((n) => `• ${n}`).join("\n")
+      : "Belum ada nomor tambahan di whitelist.";
+
+    await msg.reply(`*Daftar Whitelist Bot*\n\n*Owner:*\n${owners}\n\n*Whitelist:*\n${wlText}`);
+    return true;
+  }
+
+  const addMatch = body.match(/^!addwl(?:\s+(.*))?$/);
+  if (addMatch) {
+    const target = normalizePhone(addMatch[1] || "");
+    if (!target || target.length < 6) {
+      await msg.reply("Format salah. Contoh: *!addwl 6281234567890*");
+      return true;
+    }
+    if (whitelistSet.has(target)) {
+      await msg.reply(`Nomor *${target}* sudah ada di whitelist.`);
+      return true;
+    }
+    whitelistSet.add(target);
+    saveWhitelist(appConfig.whitelistFile, whitelistSet);
+    await msg.reply(`Nomor *${target}* berhasil ditambahkan ke whitelist.`);
+    return true;
+  }
+
+  const delMatch = body.match(/^!delwl(?:\s+(.*))?$/);
+  if (delMatch) {
+    const target = normalizePhone(delMatch[1] || "");
+    if (!target || target.length < 6) {
+      await msg.reply("Format salah. Contoh: *!delwl 6281234567890*");
+      return true;
+    }
+    if (!whitelistSet.has(target)) {
+      await msg.reply(`Nomor *${target}* tidak ada di whitelist.`);
+      return true;
+    }
+    whitelistSet.delete(target);
+    saveWhitelist(appConfig.whitelistFile, whitelistSet);
+    await msg.reply(`Nomor *${target}* berhasil dihapus dari whitelist.`);
+    return true;
+  }
+
+  return false;
+}
+
 function getStatusSnapshot() {
   return { ...botStatus };
 }
@@ -652,6 +919,9 @@ async function startBot() {
     }
   });
 
+  sock.ev.on("contacts.upsert", ingestContacts);
+  sock.ev.on("contacts.update", ingestContacts);
+
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
     if (type !== "notify" || !Array.isArray(messages)) return;
 
@@ -662,6 +932,34 @@ async function startBot() {
 
       const msg = createMsgAdapter(rawMsg, sock, downloadMediaMessage);
       if (!msg.body) continue;
+
+      const senderInfo = await resolveSenderInfo(rawMsg, sock);
+      if (!isWhitelistedSender(senderInfo, whitelist, config)) {
+        continue;
+      }
+
+      const owner = isOwnerSender(senderInfo, config);
+      msg.senderNumber = senderInfo.senderNumber;
+      msg.senderLid = senderInfo.senderLid;
+      msg.senderJid = senderInfo.senderJid;
+      msg.isGroup = senderInfo.isGroup;
+      msg.isOwner = owner;
+
+      const trimmedBody = msg.body.trim();
+      const isWhitelistCmd =
+        trimmedBody === "!listwl" ||
+        /^!addwl(\s|$)/.test(trimmedBody) ||
+        /^!delwl(\s|$)/.test(trimmedBody);
+
+      if (isWhitelistCmd) {
+        if (!owner) continue;
+        try {
+          await handleWhitelistCommand(msg, whitelist, config);
+        } catch (error) {
+          console.error("Error saat mengelola whitelist:", error);
+        }
+        continue;
+      }
 
       if (msg.body === "!menu") {
         try {
@@ -714,4 +1012,13 @@ module.exports = {
   createClientAdapter,
   formatPairingCode,
   getStatusSnapshot,
+  normalizePhone,
+  loadWhitelist,
+  saveWhitelist,
+  cacheLidMapping,
+  ingestContacts,
+  resolveSenderInfo,
+  isOwnerSender,
+  isWhitelistedSender,
+  handleWhitelistCommand,
 };
